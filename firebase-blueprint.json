@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Registered SaaS user profile, active subscription plan tier, and remaining page conversion credits.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching document ID."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Verified account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the account holder."
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["free", "starter", "pro", "business", "payg"],
+          "description": "Current subscription or credit plan tier."
+        },
+        "creditsRemaining": {
+          "type": "integer",
+          "description": "Available page credits for statement conversions."
+        },
+        "totalPagesConverted": {
+          "type": "integer",
+          "description": "Lifetime pages converted by this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile or credit update."
+        }
+      },
+      "required": ["uid", "email", "displayName", "planTier", "creditsRemaining", "totalPagesConverted", "createdAt", "updatedAt"]
+    },
+    "ConversionJob": {
+      "title": "ConversionJob",
+      "description": "Lightweight conversion audit metadata with mandatory 24-hour auto-deletion expiry. Raw financial documents and full transaction rows are never stored.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Sanitized original filename."
+        },
+        "bankName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Detected bank institution name."
+        },
+        "engineUsed": {
+          "type": "string",
+          "enum": ["hybrid_ai", "tesseract_ocr", "sample"],
+          "description": "Extraction engine used for parsing."
+        },
+        "pageCount": {
+          "type": "integer",
+          "description": "Number of pages processed."
+        },
+        "transactionCount": {
+          "type": "integer",
+          "description": "Number of extracted transaction rows."
+        },
+        "mathDiscrepancies": {
+          "type": "integer",
+          "description": "Count of rows flagged by balance math verification."
+        },
+        "exportFormat": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Latest export format downloaded."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "purged"],
+          "description": "Lifecycle status of the ephemeral conversion job."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when conversion completed."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Mandatory auto-deletion timestamp within 24 hours of creation."
+        }
+      },
+      "required": ["ownerId", "fileName", "bankName", "engineUsed", "pageCount", "transactionCount", "mathDiscrepancies", "exportFormat", "status", "createdAt", "expiresAt"]
+    },
+    "ApiKeyRecord": {
+      "title": "ApiKeyRecord",
+      "description": "Developer REST API key metadata for automated statement parsing.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Human-friendly API key label."
+        },
+        "keyPrefix": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Masked visible prefix of the API key."
+        },
+        "keyHash": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "SHA-256 digest of the generated key."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"],
+          "description": "Activation status of the API key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when key was provisioned."
+        }
+      },
+      "required": ["ownerId", "label", "keyPrefix", "keyHash", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account profile and credit balance scoped strictly to the authenticated owner."
+    },
+    "/users/{userId}/conversions/{jobId}": {
+      "schema": { "$ref": "#/entities/ConversionJob" },
+      "description": "24-hour ephemeral conversion audit logs owned by the authenticated user."
+    },
+    "/users/{userId}/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyRecord" },
+      "description": "Developer API keys created by the authenticated user."
+    }
+  }
+}

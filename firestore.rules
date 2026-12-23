@@ -1,0 +1,160 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprints
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'planTier', 'creditsRemaining', 'totalPagesConverted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'planTier', 'creditsRemaining', 'totalPagesConverted', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.planTier in ['free', 'starter', 'pro', 'business', 'payg']
+        && data.creditsRemaining is int && data.creditsRemaining >= 0 && data.creditsRemaining <= 100000
+        && data.totalPagesConverted is int && data.totalPagesConverted >= 0 && data.totalPagesConverted <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversionJob(data) {
+      return data.keys().hasAll(['ownerId', 'fileName', 'bankName', 'engineUsed', 'pageCount', 'transactionCount', 'mathDiscrepancies', 'exportFormat', 'status', 'createdAt', 'expiresAt'])
+        && data.keys().hasOnly(['ownerId', 'fileName', 'bankName', 'engineUsed', 'pageCount', 'transactionCount', 'mathDiscrepancies', 'exportFormat', 'status', 'createdAt', 'expiresAt'])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 100
+        && data.engineUsed in ['hybrid_ai', 'tesseract_ocr', 'sample']
+        && data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 1000
+        && data.transactionCount is int && data.transactionCount >= 0 && data.transactionCount <= 50000
+        && data.mathDiscrepancies is int && data.mathDiscrepancies >= 0 && data.mathDiscrepancies <= 50000
+        && data.exportFormat is string && data.exportFormat.size() >= 1 && data.exportFormat.size() <= 32
+        && data.status in ['completed', 'purged']
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    function isValidApiKeyRecord(data) {
+      return data.keys().hasAll(['ownerId', 'label', 'keyPrefix', 'keyHash', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'keyPrefix', 'keyHash', 'status', 'createdAt'])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.keyPrefix is string && data.keyPrefix.size() >= 4 && data.keyPrefix.size() <= 24
+        && data.keyHash is string && data.keyHash.size() >= 16 && data.keyHash.size() <= 128
+        && data.status in ['active', 'revoked']
+        && data.createdAt is timestamp;
+    }
+
+    // User Account Profile & Credit Balance
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().planTier == 'free'
+        && incoming().creditsRemaining == 15
+        && incoming().totalPagesConverted == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['creditsRemaining', 'totalPagesConverted', 'updatedAt'])
+            && incoming().creditsRemaining <= existing().creditsRemaining
+            && incoming().totalPagesConverted >= existing().totalPagesConverted)
+          ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['planTier', 'creditsRemaining', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // Ephemeral 24-hour conversion metadata
+      match /conversions/{jobId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(jobId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(jobId)
+          && isValidConversionJob(incoming())
+          && incoming().status == 'completed'
+          && incoming().createdAt == request.time
+          && incoming().expiresAt > request.time
+          && incoming().expiresAt <= request.time + duration.value(25, 'h')
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(jobId)
+          && isValidConversionJob(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().expiresAt == existing().expiresAt
+          && existing().status != 'purged'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['exportFormat', 'status']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(jobId);
+      }
+
+      // Developer REST API Keys
+      match /apiKeys/{keyId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(keyId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(keyId)
+          && isValidApiKeyRecord(incoming())
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(keyId)
+          && isValidApiKeyRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && existing().status == 'active'
+          && incoming().status == 'revoked'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(keyId);
+      }
+    }
+  }
+}
